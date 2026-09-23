@@ -39,3 +39,7 @@ Frontend: React · Backend: FastAPI · DB: PostgreSQL · Vector DB: ChromaDB/FAI
 ## 5. Full Project Context
 
 See `CFOX_Project_Context.md` in the repo (or the Claude Project) for full architecture diagrams, module details, academic framing, and example queries. This file is the condensed version for coding sessions — defer to the full doc for anything not covered here.
+
+## 6. Current Phase
+
+Current phase: Review 1 prototype (Analytics Engine, Scenario Simulator, Anomaly Detection). Scope and build order: docs/PROTOTYPE_BRIEF.md. No LLM, agents, RAG, FastAPI or React in this phase.
