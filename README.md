@@ -12,16 +12,6 @@ B.E. Major Project — Team 4, Department of Computer Engineering, Thadomal Shah
 Guide: Prof. Vaibhav Ambhire
 Members: Udit Ahuja, Tejashwini Gowda, Ayushi Negi, Shivendra Patil
 
-## Repo Structure
-
-```
-backend/            FastAPI backend (APIs for analytics, forecast, anomalies, scenarios, agents, RAG)
-frontend/           React dashboard
-analytics_engine/   Core Financial Analytics Engine (Python) — KPIs, ratios, cash flow
-agents/             Multi-agent layer (Orchestrator, Analytics, Forecasting, Anomaly, Scenario, RAG agents)
-data/               Synthetic/anonymized MSME datasets, test data (see .gitignore — raw data not committed)
-```
-
 ## Documentation
 
 - [`CLAUDE.md`](./CLAUDE.md) — condensed architectural rules for AI-assisted development in this repo
