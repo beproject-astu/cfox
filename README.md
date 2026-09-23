@@ -34,3 +34,41 @@ data/               Synthetic/anonymized MSME datasets, test data (see .gitignor
 ## Tech Stack (proposed)
 
 Frontend: React · Backend: FastAPI · DB: PostgreSQL · Vector DB: ChromaDB/FAISS · Agent framework: LangGraph/CrewAI (TBD) · ML: Python, Pandas, Prophet/XGBoost, Isolation Forest
+
+## Running the Review 1 prototype
+
+The Review 1 prototype covers three features on synthetic data for a fictional Maharashtra MSME: the Financial Analytics Engine, the Scenario Simulator (revenue change, hiring) and Anomaly Detection (Isolation Forest). There is no LLM, agent, RAG, database, FastAPI or React code in this phase, and no API key is needed. Scope and build order: [`docs/PROTOTYPE_BRIEF.md`](./docs/PROTOTYPE_BRIEF.md).
+
+The engine is a pure Python package, `cfox_engine/`, with no UI code, so the FastAPI backend can import it unchanged later. `prototype_ui/streamlit_app.py` is a temporary UI that only displays engine results.
+
+**1. Install** (Python 3.11+)
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+**2. Generate the sample data** (optional; the app's "Use sample data" button does this if `data/` is empty)
+
+```bash
+python -m cfox_engine.data_gen --seed 42 --out data/
+```
+
+This writes `data/ledger.csv`, `data/employees.csv`, `data/company.json` and `data/ground_truth_anomalies.csv` (Oct 2024 to Sep 2026). Generated files are git-ignored; the fixed seed reproduces them exactly.
+
+**3. Run the app**
+
+```bash
+streamlit run prototype_ui/streamlit_app.py
+```
+
+Click **Use sample data** in the sidebar, or upload your own ledger CSV with the same columns as `data/ledger.csv` (dates as `DD-MM-YYYY` or `YYYY-MM-DD`, amounts excluding GST).
+
+**4. Run the tests**
+
+```bash
+pytest -q
+```
+
+The anomaly test prints precision and recall on the injected anomalies.
