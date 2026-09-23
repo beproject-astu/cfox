@@ -1,0 +1,23 @@
+transaction_id,date,account,transaction_type,amount,vendor,customer,department,category,payment_method,invoice_id,gst_amount,description
+C1,2026-01-05,Sales Account,credit,50000,,Sai Krupa Foods,Sales,Sales,NEFT,INV-001,9000,Boxes
+C2,2026-01-20,Sales Account,credit,30000,,Om Sai Textiles,Sales,Sales,UPI,INV-002,5400,Boxes
+D1,2026-01-08,Purchase - Raw Materials,debit,20000,Alpha Papers,,Production,Raw materials,NEFT,,3600,Kraft paper
+D2,2026-01-10,Freight Outward,debit,5000,Speedy Transport,,Logistics,Logistics/Freight,UPI,,250,Freight
+D3,2026-01-31,Salaries & Wages,debit,15000,Payroll - Production,,Production,Salaries,NEFT,,0,Salaries Jan
+D4,05-01-2026,Factory Rent,debit,10000,Patil Estates,,Admin,Rent,NEFT,,1800,Rent Jan
+C3,2026-02-06,Sales Account,credit,40000,,Sai Krupa Foods,Sales,Sales,NEFT,INV-003,7200,Boxes
+C4,2026-02-18,Sales Account,credit,20000,,Om Sai Textiles,Sales,Sales,Cheque,INV-004,3600,Boxes
+D5,2026-02-09,Purchase - Raw Materials,debit,30000,Alpha Papers,,Production,Raw materials,NEFT,,5400,Kraft paper
+D6,2026-02-11,Freight Outward,debit,5000,Speedy Transport,,Logistics,Logistics/Freight,UPI,,250,Freight
+D7,2026-02-27,Salaries & Wages,debit,15000,Payroll - Production,,Production,Salaries,NEFT,,0,Salaries Feb
+D8,05-02-2026,Factory Rent,debit,10000,Patil Estates,,Admin,Rent,NEFT,,1800,Rent Feb
+D9,2026-02-14,Advertisement & Promotion,debit,10000,Pixel Ads,,Sales,Marketing,NEFT,,1800,Campaign
+C5,2026-03-04,Sales Account,credit,30000,,Sai Krupa Foods,Sales,Sales,NEFT,INV-005,5400,Boxes
+C6,2026-03-19,Sales Account,credit,10000,,Om Sai Textiles,Sales,Sales,UPI,INV-006,1800,Boxes
+D10,2026-03-09,Purchase - Raw Materials,debit,25000,Beta Boards,,Production,Raw materials,NEFT,,4500,Duplex board
+D11,2026-03-11,Freight Outward,debit,5000,Speedy Transport,,Logistics,Logistics/Freight,UPI,,250,Freight
+D12,2026-03-31,Salaries & Wages,debit,15000,Payroll - Production,,Production,Salaries,NEFT,,0,Salaries Mar
+D13,2026-03-05,Factory Rent,debit,10000,Patil Estates,,Admin,Rent,NEFT,,1800,Rent Mar
+D14,2026-03-12,Electricity & Utilities,debit,3000,MSEDCL,,Admin,Utilities,NEFT,,0,Electricity
+D15,2026-03-16,Office Expenses,debit,2000,Datta Stationery,,Admin,Office supplies,Cash,,360,Stationery
+D16,2026-03-21,Repairs & Maintenance,debit,10000,Fixit Services,,Production,Maintenance,UPI,,1800,Machine repair

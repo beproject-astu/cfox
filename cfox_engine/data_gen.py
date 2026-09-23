@@ -328,6 +328,7 @@ def generate(seed: int = 42) -> dict:
         "currency": "INR",
         "opening_cash_balance": OPENING_CASH,
         "opening_balance_date": START.isoformat(),
+        "data_through": month_end(month_starts()[-1]).isoformat(),
         "seed": seed,
         "note": "Synthetic data generated for the CFOX Review 1 prototype.",
     }
