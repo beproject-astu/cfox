@@ -37,7 +37,7 @@ Frontend: React · Backend: FastAPI · DB: PostgreSQL · Vector DB: ChromaDB/FAI
 
 ## Running the Review 1 prototype
 
-The Review 1 prototype covers three features on synthetic data for a fictional Maharashtra MSME: the Financial Analytics Engine, the Scenario Simulator (revenue change, hiring) and Anomaly Detection (Isolation Forest). There is no LLM, agent, RAG, database, FastAPI or React code in this phase, and no API key is needed. Scope and build order: [`docs/PROTOTYPE_BRIEF.md`](./docs/PROTOTYPE_BRIEF.md).
+The Review 1 prototype covers three features on synthetic data for a fictional Maharashtra MSME: the Financial Analytics Engine, the Scenario Simulator (revenue change, hiring) and Anomaly Detection (Isolation Forest). There is no LLM, agent, RAG, database, FastAPI or React code in this phase, and no API key is needed. Scope and build order: [`docs/PROTOTYPE_BRIEF.md`](./docs/PROTOTYPE_BRIEF.md). How it all works, with worked examples and FAQs: [`docs/PROTOTYPE_GUIDE.md`](./docs/PROTOTYPE_GUIDE.md).
 
 The engine is a pure Python package, `cfox_engine/`, with no UI code, so the FastAPI backend can import it unchanged later. `prototype_ui/streamlit_app.py` is a temporary UI that only displays engine results.
 
