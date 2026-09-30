@@ -65,4 +65,6 @@ Thumbs.db
 # ---------- Review 1 prototype ----------
 .streamlit/secrets.toml
 data/*.json
+data/**/*.csv
+data/**/*.json
 !data/.gitkeep
