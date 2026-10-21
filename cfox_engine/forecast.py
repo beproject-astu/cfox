@@ -79,7 +79,8 @@ def backtest_series(series: pd.Series, method: str, min_train: int = MIN_TRAIN) 
     """Rolling-origin, one-step-ahead backtest: for each month t from `min_train`
     onwards, forecast t using only months before t."""
     if len(series) <= min_train:
-        raise ValueError(f"need more than {min_train} months for a backtest; got {len(series)}")
+        raise ValueError(f"Forecasting needs more than {min_train} complete months of data to measure accuracy; "
+                         f"this ledger has {len(series)}.")
     rows = []
     for t in range(min_train, len(series)):
         f = predict(series.iloc[:t], method, 1)[0]
