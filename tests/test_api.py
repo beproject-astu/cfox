@@ -61,8 +61,11 @@ def test_scenarios(sample_id):
 
 def test_anomalies(sample_id):
     a = client.get(f"/api/datasets/{sample_id}/anomalies").json()
-    assert a["debits_scored"] == 1043 and len(a["flags"]) == 21
-    assert a["evaluation"]["true_positives"] == 10 and round(a["evaluation"]["recall"], 3) == 0.625
+    assert a["debits_scored"] == 1043 and len(a["flags"]) == 25
+    assert sum(f["detected_by"] == "rule" for f in a["flags"]) == 4
+    assert round(a["evaluation"]["recall"], 3) == 0.875 and round(a["evaluation"]["precision"], 2) == 0.56
+    mo = a["evaluation_model_only"]  # the Review 1 numbers
+    assert mo["true_positives"] == 10 and round(mo["recall"], 3) == 0.625 and round(mo["precision"], 3) == 0.476
     assert all("fraud" not in f["reason"].lower() for f in a["flags"])
 
 

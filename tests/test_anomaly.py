@@ -9,7 +9,7 @@ from cfox_engine.anomaly import (
 
 @pytest.fixture(scope="module")
 def result(generated):
-    flags, ev = detect_anomalies(generated["ledger"])
+    flags, ev = detect_anomalies(generated["ledger"], rules=False)  # model only (Review 1)
     metrics = evaluate(flags, generated["ground_truth"], ev.inputs["debits_scored"])
     return flags, ev, metrics
 
@@ -26,7 +26,7 @@ def test_recall_on_injected_anomalies(result, capsys):
 
 
 def test_flags_are_deterministic(generated, result):
-    again, _ = detect_anomalies(generated["ledger"])
+    again, _ = detect_anomalies(generated["ledger"], rules=False)
     assert list(again["transaction_id"]) == list(result[0]["transaction_id"])
 
 
@@ -99,3 +99,21 @@ def test_evaluate_confusion_counts():
     assert m["recall"] == pytest.approx(0.5)
     assert m["by_type"]["x"]["recall"] == 1.0 and m["by_type"]["y"]["recall"] == 0.0
     assert m["missed"] == ["D", "E"]
+
+
+def test_duplicate_rule_alongside_model(generated):
+    """With the duplicate rule, all 4 injected duplicates are caught and the rule adds no false positives."""
+    flags, ev = detect_anomalies(generated["ledger"])  # rules=True by default
+    truth = generated["ground_truth"]
+    m = evaluate(flags, truth, ev.inputs["debits_scored"])
+    model_only = evaluate(flags[flags["detected_by"].str.contains("model")], truth, ev.inputs["debits_scored"])
+    assert m["by_type"]["duplicate_payment"]["caught"] == 4
+    assert model_only["by_type"]["duplicate_payment"]["caught"] == 0
+    assert m["recall"] > model_only["recall"] and m["precision"] >= model_only["precision"]
+    rule_rows = flags[flags["detected_by"].str.contains("rule")]
+    dupes = set(truth.loc[truth["anomaly_type"] == "duplicate_payment", "transaction_id"])
+    assert set(rule_rows["transaction_id"]) == dupes  # every rule flag is a real injected duplicate
+    assert rule_rows["reason"].str.contains("possible duplicate").all()
+    assert ev.inputs["flagged_by_duplicate_rule"] == 4 and ev.inputs["duplicate_rule_used"] is True
+    model_flags = flags[flags["detected_by"].str.contains("model")]
+    assert (model_flags["anomaly_score"] > 0).all()

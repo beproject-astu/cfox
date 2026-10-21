@@ -189,13 +189,19 @@ def scenario_hiring(body: HiringIn, ds: Dataset = Depends(get_dataset)):
 
 @app.get("/api/datasets/{dataset_id}/anomalies")
 def anomalies(ds: Dataset = Depends(get_dataset)):
-    """Payments flagged as unusual / needs review (never 'fraud'), with rule-based reasons."""
+    """Payments flagged as unusual / needs review (never 'fraud'), with rule-based reasons.
+
+    Flags come from Isolation Forest plus the deterministic duplicate-payment rule; `detected_by`
+    says which. With ground truth, both the combined and the model-only evaluation are returned."""
     flags, ev = anomalies_of(ds)
     out = {"debits_scored": ev.inputs["debits_scored"], "flags": to_json(flags), "evidence": to_json(ev),
-           "evaluation": None}
+           "evaluation": None, "evaluation_model_only": None}
     if ds.ground_truth is not None:
-        m = evaluate(flags, ds.ground_truth, ev.inputs["debits_scored"])
-        out["evaluation"] = to_json({k: v for k, v in m.items() if k != "evidence"} | {"evidence": m["evidence"]})
+        n = ev.inputs["debits_scored"]
+        as_json = lambda m: to_json({k: v for k, v in m.items() if k != "evidence"} | {"evidence": m["evidence"]})
+        out["evaluation"] = as_json(evaluate(flags, ds.ground_truth, n))
+        out["evaluation_model_only"] = as_json(
+            evaluate(flags[flags["detected_by"].str.contains("model")], ds.ground_truth, n))
     return out
 
 
