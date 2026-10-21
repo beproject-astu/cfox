@@ -1,15 +1,16 @@
-"""Forecasting Engine, baseline stage: deterministic baseline forecasters.
+"""Forecasting Engine: baseline forecasters, ML forecasters and their comparison.
 
-These baselines are the yardstick that the planned ML forecasters must beat
-(Prophet vs XGBoost vs LSTM is a choice still to be made, in the model
-comparison phase; # TODO: planned). Every forecast and every backtest is
-plain arithmetic on monthly totals from the Analytics Engine, and each
-result carries Evidence.
-
-Baselines:
+Baselines (plain arithmetic):
   naive            next month = last observed month
   seasonal_naive   next month = same calendar month one year earlier
   moving_average   next month = mean of the last 3 months
+
+ML forecasters (cfox_engine/forecast_ml.py): prophet, xgboost.
+
+Every method is scored on the same rolling-origin backtest: each of the last
+12 complete months is forecast using only the months before it. "best" is the
+method with the lowest backtest MAE. Every forecast and backtest carries
+Evidence. Forecasts support planning only; decisions remain with the user.
 """
 
 from __future__ import annotations
@@ -22,24 +23,31 @@ import pandas as pd
 
 from cfox_engine.analytics import complete_months, monthly_table
 from cfox_engine.evidence import Evidence, make_evidence
+from cfox_engine.forecast_ml import MIN_HISTORY as ML_MIN_HISTORY
+from cfox_engine.forecast_ml import ML_FORMULAS, ML_METHODS, PREDICTORS, unavailable_reason
 
 TARGETS = ("revenue", "expenses", "net_cash_flow")
-METHODS = ("naive", "seasonal_naive", "moving_average")
+METHODS = ("naive", "seasonal_naive", "moving_average")  # baselines
+ALL_METHODS = METHODS + ML_METHODS
 SEASON = 12
 MA_WINDOW = 3
-MIN_TRAIN = 12  # months of history before the first backtest forecast (needed by seasonal_naive)
+EVAL_MONTHS = 12  # every method is scored on the last 12 complete months
+MIN_TRAIN = 12  # kept for backtest_series callers: first forecast position
 DEFAULT_HORIZON = 6
+MIN_HISTORY = {"naive": 1, "seasonal_naive": SEASON, "moving_average": MA_WINDOW, **ML_MIN_HISTORY}
 
 METHOD_FORMULAS = {
     "naive": "forecast(t+k) = actual(t) for every k",
     "seasonal_naive": "forecast(t+k) = actual(t+k−12), the same calendar month one year earlier",
     "moving_average": f"forecast(t+k) = mean(actual(t−{MA_WINDOW - 1}) … actual(t)) for every k",
+    **ML_FORMULAS,
 }
 
 BASE_ASSUMPTIONS = [
     "Forecasts use monthly totals from complete months only (amounts exclude GST)",
-    "These are baseline forecasters; ML models (Prophet / XGBoost / LSTM) are planned for the model comparison phase",
-    "Baselines carry the past forward unchanged: no new customers, price changes or financing are anticipated",
+    "Baselines and ML models (Prophet, XGBoost) are scored on the same backtest; LSTM is not implemented because "
+    "it is not justified for this little monthly data",
+    "Forecasts learn only from past monthly totals: no new customers, price changes or financing are anticipated",
     "The band is ± the backtest mean absolute error, an empirical error range, not a statistical confidence interval",
     "Forecasts support planning only; decisions remain with the user",
 ]
@@ -48,11 +56,19 @@ BASE_ASSUMPTIONS = [
 # ----------------------------------------------------------------------------- pure functions on a series
 
 def predict(history: pd.Series | list[float], method: str, horizon: int = 1) -> list[float]:
-    """Forecast the next `horizon` values from `history` with a baseline method."""
-    if method not in METHODS:
-        raise ValueError(f"method must be one of {METHODS}")
+    """Forecast the next `horizon` values from `history`.
+
+    ML methods need a pd.Series indexed by monthly periods.
+    """
+    if method not in ALL_METHODS:
+        raise ValueError(f"method must be one of {ALL_METHODS}")
     if horizon < 1:
         raise ValueError("horizon must be at least 1")
+    if method in ML_METHODS:
+        reason = unavailable_reason(method)
+        if reason:
+            raise ValueError(reason)
+        return PREDICTORS[method](history, horizon)
     values = [float(v) for v in history]
     if method == "naive":
         if not values:
@@ -89,6 +105,19 @@ def backtest_series(series: pd.Series, method: str, min_train: int = MIN_TRAIN) 
     return pd.DataFrame(rows)
 
 
+def eval_start(n_months: int, method: str) -> int:
+    """Position of the first backtest month (the last EVAL_MONTHS months), checking the method has enough history."""
+    if n_months <= EVAL_MONTHS:
+        raise ValueError(f"Forecasting needs more than {EVAL_MONTHS} complete months of data to measure accuracy; "
+                         f"this ledger has {n_months}.")
+    start = n_months - EVAL_MONTHS
+    if start < MIN_HISTORY[method]:
+        raise ValueError(f"{method} needs {MIN_HISTORY[method]} months of history before the backtest window "
+                         f"(the last {EVAL_MONTHS} months); this ledger has {n_months} months, so it needs at least "
+                         f"{MIN_HISTORY[method] + EVAL_MONTHS}.")
+    return start
+
+
 # ----------------------------------------------------------------------------- ledger-level API
 
 def monthly_series(ledger_df: pd.DataFrame, company: dict, target: str) -> pd.Series:
@@ -113,10 +142,12 @@ class BacktestResult:
     evidence: Evidence
 
 
-def backtest(ledger_df: pd.DataFrame, company: dict, target: str, method: str,
-             min_train: int = MIN_TRAIN) -> BacktestResult:
+def backtest(ledger_df: pd.DataFrame, company: dict, target: str, method: str) -> BacktestResult:
+    if method not in ALL_METHODS:
+        raise ValueError(f"method must be one of {ALL_METHODS}")
     series = monthly_series(ledger_df, company, target)
-    rows = backtest_series(series, method, min_train)
+    start = eval_start(len(series), method)
+    rows = backtest_series(series, method, start)
     metrics = error_metrics(rows["actual"].tolist(), rows["forecast"].tolist())
     notes = "MAPE is not reported because some actual values are zero." if metrics["mape"] is None else ""
     if target == "net_cash_flow":
@@ -128,7 +159,7 @@ def backtest(ledger_df: pd.DataFrame, company: dict, target: str, method: str,
         f"{METHOD_FORMULAS[method]}; MAE = mean|actual − forecast|, RMSE = √mean(actual − forecast)², "
         "MAPE = mean|(actual − forecast) ÷ actual| × 100",
         {"method": method, "target": target, "forecast_months": window, "n_forecasts": metrics["n"],
-         "training_months_before_first_forecast": min_train, "mae": metrics["mae"], "rmse": metrics["rmse"],
+         "training_months_before_first_forecast": start, "mae": metrics["mae"], "rmse": metrics["rmse"],
          "mape_percent": metrics["mape"]},
         BASE_ASSUMPTIONS[:2] + [f"Rolling origin: each month is forecast using only the months before it ({window})"],
         notes=notes,
@@ -136,18 +167,38 @@ def backtest(ledger_df: pd.DataFrame, company: dict, target: str, method: str,
     return BacktestResult(target, method, rows, metrics, ev)
 
 
-def compare_baselines(ledger_df: pd.DataFrame, company: dict, target: str) -> dict:
-    """Backtest every baseline on the same months; the best is the lowest MAE."""
-    results = {m: backtest(ledger_df, company, target, m) for m in METHODS}
-    best = min(METHODS, key=lambda m: results[m].metrics["mae"])
+def compare_models(ledger_df: pd.DataFrame, company: dict, target: str, methods=ALL_METHODS) -> dict:
+    """Backtest each method on the same last-12-month window. Methods that cannot run
+    (missing package, not enough history) are listed in `unavailable` with the reason."""
+    results, unavailable = {}, {}
+    for m in methods:
+        reason = unavailable_reason(m) if m in ML_METHODS else None
+        if reason:
+            unavailable[m] = reason
+            continue
+        try:
+            results[m] = backtest(ledger_df, company, target, m)
+        except ValueError as exc:
+            if not results and m == methods[0] and "more than" in str(exc):
+                raise  # the ledger is too short for any forecast
+            unavailable[m] = str(exc)
+    if not results:
+        raise ValueError("No forecasting method has enough data: " + "; ".join(unavailable.values()))
+    best = min(results, key=lambda m: results[m].metrics["mae"])
     ev = make_evidence(
-        f"best_baseline.{target}", results[best].metrics["mae"],
-        "best = baseline with the lowest backtest MAE over the same forecast months",
-        {m: {"mae": r.metrics["mae"], "rmse": r.metrics["rmse"], "mape_percent": r.metrics["mape"]} for m, r in results.items()},
-        BASE_ASSUMPTIONS[:2] + ["All baselines are scored on exactly the same months"],
+        f"best_method.{target}", results[best].metrics["mae"],
+        "best = method with the lowest backtest MAE over the same forecast months",
+        {m: {"mae": r.metrics["mae"], "rmse": r.metrics["rmse"], "mape_percent": r.metrics["mape"]} for m, r in results.items()}
+        | ({"not_compared": unavailable} if unavailable else {}),
+        BASE_ASSUMPTIONS[:2] + ["All compared methods are scored on exactly the same months"],
         label=best,
     )
-    return {"results": results, "best": best, "evidence": ev}
+    return {"results": results, "unavailable": unavailable, "best": best, "evidence": ev}
+
+
+def compare_baselines(ledger_df: pd.DataFrame, company: dict, target: str) -> dict:
+    """Backtest only the three baselines."""
+    return compare_models(ledger_df, company, target, METHODS)
 
 
 @dataclass
@@ -162,19 +213,26 @@ class ForecastResult:
 
 
 def forecast(ledger_df: pd.DataFrame, company: dict, target: str, method: str = "best",
-             horizon: int = DEFAULT_HORIZON) -> ForecastResult:
+             horizon: int = DEFAULT_HORIZON, comparison: dict | None = None) -> ForecastResult:
     """Forecast `target` for the next `horizon` months.
 
-    method="best" picks the baseline with the lowest backtest MAE.
+    method="best" picks the compared method with the lowest backtest MAE; pass a
+    precomputed `comparison` (from compare_models) to avoid re-running it.
     """
     if not 1 <= horizon <= 12:
         raise ValueError("horizon must be between 1 and 12 months")
-    chosen = compare_baselines(ledger_df, company, target)["best"] if method == "best" else method
-    if chosen not in METHODS:
-        raise ValueError(f"method must be 'best' or one of {METHODS}")
+    if method != "best" and method not in ALL_METHODS:
+        raise ValueError(f"method must be 'best' or one of {ALL_METHODS}")
+    if method == "best":
+        comparison = comparison or compare_models(ledger_df, company, target)
+        chosen = comparison["best"]
+        bt = comparison["results"][chosen]
+    else:
+        chosen = method
+        bt = comparison["results"][chosen] if comparison and chosen in comparison["results"] else \
+            backtest(ledger_df, company, target, chosen)
     series = monthly_series(ledger_df, company, target)
     values = predict(series, chosen, horizon)
-    bt = backtest(ledger_df, company, target, chosen)
     band = bt.metrics["mae"]
     last = pd.Period(series.index[-1], freq="M")
     months = [last + k for k in range(1, horizon + 1)]
@@ -185,13 +243,19 @@ def forecast(ledger_df: pd.DataFrame, company: dict, target: str, method: str = 
     if chosen == "seasonal_naive":
         assumptions.append("Seasonal naive repeats last year's month, including one-off events such as the "
                            "March 2026 revenue shock in the sample data")
+    if chosen in ML_METHODS:
+        assumptions.append(f"{chosen} is refitted on the full history before forecasting; its settings are fixed "
+                           "in advance, not tuned to these results")
     if method == "best":
         assumptions.append(f"Method chosen automatically: {chosen} had the lowest backtest MAE")
-    used = series.iloc[-SEASON:] if chosen == "seasonal_naive" else series.iloc[-(MA_WINDOW if chosen == 'moving_average' else 1):]
+    history_used = {"seasonal_naive": SEASON, "moving_average": MA_WINDOW, "naive": 1}.get(chosen, len(series))
+    used = series.iloc[-history_used:]
+    used_input = ({_fmt_month(k): float(x) for k, x in used.items()} if chosen in METHODS
+                  else f"{len(series)} months ({_fmt_month(series.index[0])} to {_fmt_month(series.index[-1])})")
     evidence = [make_evidence(
         f"forecast.{target}.{_fmt_month(m)}", v,
         METHOD_FORMULAS[chosen],
-        {"method": chosen, "history_used": {_fmt_month(k): float(x) for k, x in used.items()},
+        {"method": chosen, "history_used": used_input,
          "band_plus_minus_backtest_mae": band, "lower": v - band, "upper": v + band},
         assumptions,
     ) for m, v in zip(months, values)]
