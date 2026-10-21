@@ -235,3 +235,16 @@ def top_vendors(ledger_df: pd.DataFrame, n: int = 10) -> tuple[pd.DataFrame, Evi
         _ids(rows),
     )
     return table, ev
+
+
+def salary_reference(employees: pd.DataFrame) -> tuple[dict, Evidence]:
+    """Median current monthly salary overall and by department (a reference for the hiring scenario)."""
+    overall = float(employees["monthly_salary"].median())
+    by_dept = {k: float(v) for k, v in employees.groupby("department")["monthly_salary"].median().items()}
+    ev = make_evidence(
+        "salary_reference", overall, "median(monthly_salary), overall and grouped by department",
+        {"employees": int(len(employees)), "by_department": by_dept},
+        ["Salaries are current gross monthly salaries from the employee table",
+         "A reference only; the user chooses the salary used in a hiring scenario"],
+    )
+    return {"overall_median": overall, "by_department": by_dept}, ev
