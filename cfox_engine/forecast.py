@@ -34,6 +34,8 @@ MA_WINDOW = 3
 EVAL_MONTHS = 12  # every method is scored on the last 12 complete months
 MIN_TRAIN = 12  # kept for backtest_series callers: first forecast position
 DEFAULT_HORIZON = 6
+DISPLAY_NAMES = {"naive": "Naive", "seasonal_naive": "Seasonal naive", "moving_average": "Moving average",
+                 "prophet": "Prophet", "xgboost": "XGBoost"}
 MIN_HISTORY = {"naive": 1, "seasonal_naive": SEASON, "moving_average": MA_WINDOW, **ML_MIN_HISTORY}
 
 METHOD_FORMULAS = {
@@ -244,10 +246,10 @@ def forecast(ledger_df: pd.DataFrame, company: dict, target: str, method: str = 
         assumptions.append("Seasonal naive repeats last year's month, including one-off events such as the "
                            "March 2026 revenue shock in the sample data")
     if chosen in ML_METHODS:
-        assumptions.append(f"{chosen} is refitted on the full history before forecasting; its settings are fixed "
+        assumptions.append(f"{DISPLAY_NAMES[chosen]} is refitted on the full history before forecasting; its settings are fixed "
                            "in advance, not tuned to these results")
     if method == "best":
-        assumptions.append(f"Method chosen automatically: {chosen} had the lowest backtest MAE")
+        assumptions.append(f"Method chosen automatically: {DISPLAY_NAMES[chosen]} had the lowest backtest MAE")
     history_used = {"seasonal_naive": SEASON, "moving_average": MA_WINDOW, "naive": 1}.get(chosen, len(series))
     used = series.iloc[-history_used:]
     used_input = ({_fmt_month(k): float(x) for k, x in used.items()} if chosen in METHODS

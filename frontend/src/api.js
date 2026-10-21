@@ -13,7 +13,7 @@ const post = (path, json) =>
   request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) })
 
 export const api = {
-  loadSample: () => request('/datasets/sample', { method: 'POST' }),
+  loadSample: (months = 24) => request(`/datasets/sample?months=${months}`, { method: 'POST' }),
   upload: (file, openingCash) => {
     const form = new FormData()
     form.append('file', file)

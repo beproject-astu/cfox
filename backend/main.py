@@ -23,7 +23,7 @@ from backend.store import Dataset, DatasetStore
 from cfox_engine import data_gen
 from cfox_engine.analytics import compute_summary, department_spend, monthly_table, salary_reference, top_vendors
 from cfox_engine.anomaly import detect_anomalies, evaluate
-from cfox_engine.forecast import DEFAULT_HORIZON, METHODS, TARGETS, compare_baselines, forecast
+from cfox_engine.forecast import ALL_METHODS, DEFAULT_HORIZON, TARGETS, compare_models, forecast
 from cfox_engine.ingest import LedgerValidationError, load_ledger
 from cfox_engine.scenarios import hiring, revenue_change
 
@@ -32,7 +32,7 @@ SAMPLE_SEED = 42
 
 app = FastAPI(
     title="CFOX API",
-    version="0.2.0",
+    version="0.3.0",
     description="Financial decision intelligence for Indian MSMEs. All figures are computed by cfox_engine "
                 "(deterministic Python and scikit-learn); no language model is used for any number.",
 )
@@ -67,9 +67,19 @@ def summary_of(ds: Dataset) -> dict:
 
 
 def anomalies_of(ds: Dataset):
-    if "anomalies" not in ds.cache:
-        ds.cache["anomalies"] = engine_call(detect_anomalies, ds.ledger)
+    with ds.lock:
+        if "anomalies" not in ds.cache:
+            ds.cache["anomalies"] = engine_call(detect_anomalies, ds.ledger)
     return ds.cache["anomalies"]
+
+
+def comparison_of(ds: Dataset, target: str) -> dict:
+    """Backtest of every forecasting method for `target` (slow with Prophet, so cached per dataset)."""
+    key = f"comparison:{target}"
+    with ds.lock:
+        if key not in ds.cache:
+            ds.cache[key] = engine_call(compare_models, ds.ledger, ds.company, target)
+    return ds.cache[key]
 
 
 # ----------------------------------------------------------------------------- datasets
@@ -80,11 +90,15 @@ def health():
 
 
 @app.post("/api/datasets/sample", status_code=201)
-def load_sample():
-    """Generate the seed-42 synthetic MSME dataset in memory and load it."""
-    data = data_gen.generate(SAMPLE_SEED)
+def load_sample(months: int = Query(24, ge=24, le=120, description="History length; 24 is the Review 1 dataset")):
+    """Generate the seed-42 synthetic MSME dataset in memory and load it.
+
+    months=24 is the Review 1 dataset; longer histories (e.g. 60) end in Sep 2026 and are used for
+    the forecasting model comparison."""
+    data = data_gen.generate(SAMPLE_SEED, months)
     ledger, warnings = load_ledger(data["ledger"])
-    ds = store.add(name=data["company"]["company_name"], source=f"Synthetic sample data (seed {SAMPLE_SEED})",
+    ds = store.add(name=data["company"]["company_name"],
+                   source=f"Synthetic sample data (seed {SAMPLE_SEED}, {months} months)",
                    ledger=ledger, company=data["company"], warnings=warnings,
                    ground_truth=data["ground_truth"], employees=data["employees"])
     return ds.info()
@@ -208,14 +222,18 @@ def anomalies(ds: Dataset = Depends(get_dataset)):
 # ----------------------------------------------------------------------------- forecasting (baselines)
 
 Target = Literal["revenue", "expenses", "net_cash_flow"]
-Method = Literal["best", "naive", "seasonal_naive", "moving_average"]
+Method = Literal["best", "naive", "seasonal_naive", "moving_average", "prophet", "xgboost"]
 
 
 @app.get("/api/datasets/{dataset_id}/forecast")
 def forecast_endpoint(ds: Dataset = Depends(get_dataset), target: Target = "revenue", method: Method = "best",
                       horizon: int = Query(DEFAULT_HORIZON, ge=1, le=12)):
-    """Baseline forecast for the next `horizon` months, with its backtest error and evidence."""
-    fc = engine_call(forecast, ds.ledger, ds.company, target, method, horizon)
+    """Forecast for the next `horizon` months with its backtest error and evidence.
+    method="best" uses the method with the lowest backtest MAE among those compared."""
+    cmp = comparison_of(ds, target)
+    if method != "best" and method in cmp["unavailable"]:
+        raise HTTPException(422, cmp["unavailable"][method])
+    fc = engine_call(forecast, ds.ledger, ds.company, target, method, horizon, cmp)
     return {"target": fc.target, "method": fc.method, "history": to_json(fc.history),
             "forecast": to_json(fc.forecast),
             "backtest": {"metrics": fc.backtest.metrics, "rows": to_json(fc.backtest.rows),
@@ -225,15 +243,17 @@ def forecast_endpoint(ds: Dataset = Depends(get_dataset), target: Target = "reve
 
 @app.get("/api/datasets/{dataset_id}/forecast/compare")
 def forecast_compare(ds: Dataset = Depends(get_dataset), target: Target = "revenue"):
-    """Backtest every baseline on the same months and report which has the lowest MAE."""
-    cmp = engine_call(compare_baselines, ds.ledger, ds.company, target)
+    """Backtest every forecasting method (baselines, Prophet, XGBoost) on the same months.
+    Methods that cannot run on this dataset are listed under `unavailable` with the reason."""
+    cmp = comparison_of(ds, target)
     return {"target": target, "best": cmp["best"],
-            "results": {m: r.metrics for m, r in cmp["results"].items()}, "evidence": to_json(cmp["evidence"])}
+            "results": {m: r.metrics for m, r in cmp["results"].items()}, "unavailable": cmp["unavailable"],
+            "evidence": to_json(cmp["evidence"])}
 
 
 @app.get("/api/meta")
 def meta():
-    return {"forecast_targets": list(TARGETS), "forecast_methods": ["best", *METHODS],
-            "not_yet_implemented": ["ML forecasting (Prophet / XGBoost / LSTM, choice pending)", "Decision Engine",
+    return {"forecast_targets": list(TARGETS), "forecast_methods": ["best", *ALL_METHODS],
+            "not_yet_implemented": ["LSTM forecaster (not justified for this data size)", "Decision Engine",
                                     "Multi-agent layer", "RAG", "LLM explanations", "PostgreSQL storage",
                                     "Authentication"]}
