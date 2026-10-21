@@ -42,4 +42,4 @@ See `CFOX_Project_Context.md` in the repo (or the Claude Project) for full archi
 
 ## 6. Current Phase
 
-Current phase: Review 1 prototype (Analytics Engine, Scenario Simulator, Anomaly Detection). Scope and build order: docs/PROTOTYPE_BRIEF.md. No LLM, agents, RAG, FastAPI or React in this phase.
+Current phase: Phase 2, first vertical slice, built on the Review 1 prototype (Analytics Engine, Scenario Simulator, Anomaly Detection; scope in docs/PROTOTYPE_BRIEF.md). Phase 2 adds forecast baselines (`cfox_engine/forecast.py`), a FastAPI backend (`backend/`) and a basic React dashboard (`frontend/`). Still no LLM, agents or RAG. Datasets are kept in memory; PostgreSQL is not yet implemented. The ML forecaster choice (Prophet vs XGBoost vs LSTM) is still open.

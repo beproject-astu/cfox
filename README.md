@@ -62,3 +62,29 @@ pytest -q
 ```
 
 The anomaly test prints precision and recall on the injected anomalies.
+
+## Running the API and React dashboard (Phase 2)
+
+Phase 2 adds forecast baselines, a FastAPI backend and a basic React dashboard on top of the same `cfox_engine`. The API and the dashboard compute nothing themselves: every number comes from the engine, with its evidence. Datasets are kept in memory, so they reset when the server restarts (PostgreSQL is planned).
+
+**1. Start the API** (from the repo root, after `pip install -r requirements.txt`)
+
+```bash
+uvicorn backend.main:app --reload
+```
+
+The API runs on http://127.0.0.1:8000. Interactive documentation for every endpoint is at http://127.0.0.1:8000/docs.
+
+**2. Start the dashboard** (in a second terminal; needs Node.js 20.19+ or 22.12+)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 and click **Use sample data**, or upload a ledger CSV. The dashboard has four views: Financial Overview, Forecast, Scenario Simulator and Anomalies. In development, Vite forwards `/api` requests to the API on port 8000.
+
+**Forecast baselines.** The Forecast view uses three baseline methods: naive (last month), seasonal naive (same month last year) and a 3-month moving average. Each is scored with a rolling-origin backtest (MAE, RMSE, MAPE) over the last 12 months, and "best" picks the one with the lowest MAE. These baselines are the yardstick that the planned ML forecasters (Prophet vs XGBoost vs LSTM, choice still open) will have to beat. They need more than 12 complete months of data.
+
+The Streamlit prototype from Review 1 (`prototype_ui/`) still works as before.
