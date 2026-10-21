@@ -85,6 +85,17 @@ npm run dev
 
 Open http://localhost:5173 and click **Use sample data**, or upload a ledger CSV. The dashboard has four views: Financial Overview, Forecast, Scenario Simulator and Anomalies. In development, Vite forwards `/api` requests to the API on port 8000.
 
-**Forecast baselines.** The Forecast view uses three baseline methods: naive (last month), seasonal naive (same month last year) and a 3-month moving average. Each is scored with a rolling-origin backtest (MAE, RMSE, MAPE) over the last 12 months, and "best" picks the one with the lowest MAE. These baselines are the yardstick that the planned ML forecasters (Prophet vs XGBoost vs LSTM, choice still open) will have to beat. They need more than 12 complete months of data.
+**Forecasting.** The Forecast view scores five methods on the same backtest (each of the last 12 months forecast using only earlier months): three baselines (naive, seasonal naive, 3-month moving average) and two ML models (Prophet, XGBoost). "Best" picks the lowest MAE. Prophet and XGBoost need at least 36 months of data, so load the **60 months** sample to compare them; on the 24-month Review 1 data they are shown as "not compared".
 
 The Streamlit prototype from Review 1 (`prototype_ui/`) still works as before.
+
+## Phase 3: forecasting model comparison
+
+```bash
+python -m cfox_engine.data_gen --seed 42 --months 60 --out data/60m/   # optional: write a 60-month history
+python -m cfox_engine.model_comparison                                 # rewrites docs/MODEL_COMPARISON.md (about 1-2 minutes)
+```
+
+The comparison runs every forecasting method on 5 seeds at 24 and 60 months and writes the measured errors to [`docs/MODEL_COMPARISON.md`](./docs/MODEL_COMPARISON.md). The default 24-month dataset is unchanged from Review 1.
+
+**Duplicate-payment rule.** The API and the React dashboard flag payments with Isolation Forest plus a deterministic rule (same vendor and amount within 3 days), and report both the model-only and the combined precision/recall. The Streamlit Review 1 app keeps model-only results, so its numbers match the Review 1 report.
