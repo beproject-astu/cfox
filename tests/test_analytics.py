@@ -141,3 +141,11 @@ def test_generated_data_has_finite_runway(generated):
     s = compute_summary(generated["ledger"], generated["company"])
     assert s["net_burn"].value > 0
     assert 8 <= s["runway_months"].value <= 18
+
+
+def test_salary_reference():
+    from cfox_engine.analytics import salary_reference
+    emp = pd.DataFrame({"department": ["A", "A", "B"], "monthly_salary": [10_000, 20_000, 40_000]})
+    ref, ev = salary_reference(emp)
+    assert ref == {"overall_median": 20_000, "by_department": {"A": 15_000, "B": 40_000}}
+    assert ev.inputs["employees"] == 3
