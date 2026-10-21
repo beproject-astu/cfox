@@ -117,11 +117,17 @@ def detect_anomalies(
     ledger_df: pd.DataFrame,
     contamination: float = CONTAMINATION,
     random_state: int = RANDOM_STATE,
+    rules: bool = True,
 ) -> tuple[pd.DataFrame, Evidence]:
-    """Score debit transactions and return (flagged rows sorted by score, evidence).
+    """Score debit transactions and return (flagged rows, evidence).
 
-    anomaly_score = −IsolationForest.decision_function; above 0 means flagged,
-    and higher means more unusual.
+    Two detectors run side by side:
+      model  Isolation Forest; anomaly_score = −decision_function, above 0 means flagged.
+      rule   deterministic duplicate check: an earlier payment to the same vendor for the
+             same amount within DUPLICATE_WINDOW_DAYS days (the possible_duplicate feature).
+             Isolation Forest rarely isolates on this single binary feature, so the rule
+             catches what the model misses. rules=False gives the model alone (Review 1).
+    Rows are sorted by anomaly score; detected_by says which detector flagged each row.
     """
     feats = build_features(ledger_df)
     if len(feats) < 10:
@@ -131,24 +137,32 @@ def detect_anomalies(
     X = feats[FEATURES].astype(float).to_numpy()
     model.fit(X)
     feats["anomaly_score"] = -model.decision_function(X)
-    feats["flagged"] = model.predict(X) == -1
+    feats["model_flag"] = model.predict(X) == -1
+    feats["rule_flag"] = (feats["possible_duplicate"] == 1) if rules else False
+    feats["detected_by"] = np.select(
+        [feats["model_flag"] & feats["rule_flag"], feats["model_flag"], feats["rule_flag"]],
+        ["model + rule", "model", "rule"], default="")
 
     top1 = float(feats["amount"].quantile(0.99))
-    flagged = feats[feats["flagged"]].copy()
+    flagged = feats[feats["model_flag"] | feats["rule_flag"]].copy()
     explained = flagged.apply(lambda r: _explain(r, top1), axis=1)
     flagged["reason"] = [e[0] for e in explained]
     flagged["reason_tags"] = [e[1] for e in explained]
     flagged = flagged.sort_values("anomaly_score", ascending=False).reset_index(drop=True)
     columns = ["transaction_id", "date", "vendor", "category", "department", "payment_method",
-               "amount", "anomaly_score", "reason", "reason_tags", *FEATURES,
+               "amount", "anomaly_score", "detected_by", "reason", "reason_tags", *FEATURES,
                "vendor_median", "category_median", "duplicate_of"]
 
+    formula = (f"IsolationForest(n_estimators={N_ESTIMATORS}, contamination={contamination}, "
+               f"random_state={random_state}) on engineered features; flagged if predict = −1")
+    if rules:
+        formula += (f"; plus duplicate rule: flagged if an earlier payment to the same vendor for the same amount "
+                    f"was made within {DUPLICATE_WINDOW_DAYS} days")
     ev = make_evidence(
-        "anomalies_flagged", len(flagged),
-        f"IsolationForest(n_estimators={N_ESTIMATORS}, contamination={contamination}, "
-        f"random_state={random_state}) on engineered features; flagged if predict = −1",
-        {"debits_scored": len(feats), "features": FEATURES,
-         "top_1pct_amount_threshold": top1},
+        "anomalies_flagged", len(flagged), formula,
+        {"debits_scored": len(feats), "features": FEATURES, "top_1pct_amount_threshold": top1,
+         "flagged_by_model": int(feats["model_flag"].sum()), "flagged_by_duplicate_rule": int(feats["rule_flag"].sum()),
+         "flagged_by_both": int((feats["model_flag"] & feats["rule_flag"]).sum()), "duplicate_rule_used": rules},
         DETECTION_ASSUMPTIONS,
         flagged["transaction_id"],
         notes="Reasons are built by fixed rules from the features, not by the model or an LLM.",

@@ -28,6 +28,7 @@ class Dataset:
     employees: pd.DataFrame | None = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
     cache: dict = field(default_factory=dict)  # memoised engine results, e.g. anomaly flags
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)  # guards slow cached computations
 
     def info(self) -> dict:
         dates = self.ledger["date"]

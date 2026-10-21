@@ -6,7 +6,15 @@ import { COLORS, ErrorNote, Evidence, Loading, axisProps } from './common.jsx'
 import { useApi } from './useApi.js'
 
 const TARGETS = { revenue: 'Revenue', expenses: 'Expenses', net_cash_flow: 'Net cash flow' }
-const METHODS = { best: 'Best baseline (lowest backtest error)', naive: 'Naive (last month)', seasonal_naive: 'Seasonal naive (same month last year)', moving_average: 'Moving average (last 3 months)' }
+const METHODS = {
+  best: 'Best method (lowest backtest error)',
+  naive: 'Naive (last month)',
+  seasonal_naive: 'Seasonal naive (same month last year)',
+  moving_average: 'Moving average (last 3 months)',
+  prophet: 'Prophet (trend + yearly seasonality)',
+  xgboost: 'XGBoost (lags + month of year)',
+}
+const shortName = (m) => METHODS[m]?.split(' (')[0] || m
 
 export default function Forecast({ datasetId }) {
   const [target, setTarget] = useState('revenue')
@@ -29,7 +37,9 @@ export default function Forecast({ datasetId }) {
         Method
         <select value={method} onChange={(e) => setMethod(e.target.value)}>
           {Object.entries(METHODS).map(([k, v]) => (
-            <option key={k} value={k}>{v}</option>
+            <option key={k} value={k} disabled={Boolean(cmp.data?.unavailable?.[k])}>
+              {v}{cmp.data?.unavailable?.[k] ? ' (not enough history)' : ''}
+            </option>
           ))}
         </select>
       </label>
@@ -40,7 +50,7 @@ export default function Forecast({ datasetId }) {
     </div>
   )
 
-  if (fc.loading && !fc.data) return <>{controls}<Loading what="Forecasting" /></>
+  if (fc.loading && !fc.data) return <>{controls}<Loading what="Running backtests (Prophet can take a few seconds on long histories)" /></>
   if (fc.error) return <>{controls}<ErrorNote error={fc.error} /></>
 
   const d = fc.data
@@ -56,14 +66,14 @@ export default function Forecast({ datasetId }) {
   return (
     <>
       <p className="caption">
-        Baseline forecasts: simple, transparent methods that later ML models (Prophet / XGBoost, choice pending) must
-        beat. Every value below is computed by the backend.
+        Three simple baselines and two ML models (Prophet, XGBoost) are scored on the same backtest; "best" picks the
+        lowest error. Prophet and XGBoost need at least 36 months of data. Every value below is computed by the backend.
       </p>
       {controls}
       <div className="card">
         <h3>
           {TARGETS[target]}: actual and forecast
-          <span className="badge">{METHODS[d.method]?.split(' (')[0] || d.method}</span>
+          <span className="badge">{shortName(d.method)}</span>
         </h3>
         <ResponsiveContainer width="100%" height={320}>
           <ComposedChart data={rows} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
@@ -101,21 +111,24 @@ export default function Forecast({ datasetId }) {
           <Evidence evidence={d.evidence[0]} title={`Evidence: ${fmtMonth(d.forecast[0].month)} forecast`} />
         </div>
         <div className="card">
-          <h3>Backtest: how accurate is each baseline?</h3>
+          <h3>Backtest: how accurate is each method?</h3>
           <p className="caption">
-            Each of the last {d.backtest.metrics.n} months was forecast using only the months before it. Lower error is better.
+            Each of the last {d.backtest.metrics.n} months was forecast using only the months before it, by every
+            method. Lower error is better.
           </p>
           {cmp.data ? (
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Baseline</th><th className="num">MAE</th><th className="num">RMSE</th><th className="num">MAPE</th></tr>
+                  <tr><th>Method</th><th className="num">MAE</th><th className="num">RMSE</th><th className="num">MAPE</th></tr>
                 </thead>
                 <tbody>
-                  {Object.entries(cmp.data.results).map(([name, r]) => (
+                  {Object.entries(cmp.data.results)
+                    .sort((a, b) => a[1].mae - b[1].mae)
+                    .map(([name, r]) => (
                     <tr key={name}>
                       <td>
-                        {METHODS[name].split(' (')[0]}
+                        {shortName(name)}
                         {name === cmp.data.best && <span className="badge">lowest error</span>}
                       </td>
                       <td className="num">{fmtINR(r.mae)}</td>
@@ -123,9 +136,17 @@ export default function Forecast({ datasetId }) {
                       <td className="num">{r.mape === null ? '—' : `${r.mape.toFixed(1)}%`}</td>
                     </tr>
                   ))}
+                  {Object.keys(cmp.data.unavailable || {}).map((name) => (
+                    <tr key={name} className="muted">
+                      <td>{shortName(name)}</td>
+                      <td colSpan={3}>not compared: needs at least 36 months of data</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
+          ) : cmp.loading ? (
+            <Loading what="Comparing methods" />
           ) : (
             <ErrorNote error={cmp.error} />
           )}

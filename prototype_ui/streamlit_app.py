@@ -116,7 +116,7 @@ def run_summary(ledger: pd.DataFrame, company: dict):
 
 @st.cache_data(show_spinner="Scoring payments with Isolation Forest…")
 def run_anomalies(ledger: pd.DataFrame):
-    return detect_anomalies(ledger)
+    return detect_anomalies(ledger, rules=False)  # Review 1 behaviour: model only
 
 
 def load_sample() -> None:

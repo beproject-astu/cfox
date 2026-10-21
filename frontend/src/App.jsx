@@ -20,6 +20,7 @@ export default function App() {
   const [error, setError] = useState(null)
   const [file, setFile] = useState(null)
   const [opening, setOpening] = useState(4500000)
+  const [months, setMonths] = useState(24)
 
   const load = async (fn) => {
     setBusy(true)
@@ -41,7 +42,11 @@ export default function App() {
           <p>Financial Decision Intelligence for Indian MSMEs</p>
         </div>
         <div className="loader">
-          <button className="btn primary" disabled={busy} onClick={() => load(api.loadSample)}>
+          <select aria-label="Sample history length" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+            <option value={24}>24 months (Review 1)</option>
+            <option value={60}>60 months (model comparison)</option>
+          </select>
+          <button className="btn primary" disabled={busy} onClick={() => load(() => api.loadSample(months))}>
             Use sample data
           </button>
           <span className="muted">or</span>

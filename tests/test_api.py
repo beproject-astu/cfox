@@ -61,8 +61,11 @@ def test_scenarios(sample_id):
 
 def test_anomalies(sample_id):
     a = client.get(f"/api/datasets/{sample_id}/anomalies").json()
-    assert a["debits_scored"] == 1043 and len(a["flags"]) == 21
-    assert a["evaluation"]["true_positives"] == 10 and round(a["evaluation"]["recall"], 3) == 0.625
+    assert a["debits_scored"] == 1043 and len(a["flags"]) == 25
+    assert sum(f["detected_by"] == "rule" for f in a["flags"]) == 4
+    assert round(a["evaluation"]["recall"], 3) == 0.875 and round(a["evaluation"]["precision"], 2) == 0.56
+    mo = a["evaluation_model_only"]  # the Review 1 numbers
+    assert mo["true_positives"] == 10 and round(mo["recall"], 3) == 0.625 and round(mo["precision"], 3) == 0.476
     assert all("fraud" not in f["reason"].lower() for f in a["flags"])
 
 
@@ -89,3 +92,26 @@ def test_upload_and_errors():
     bad = client.post("/api/datasets/upload", files={"file": ("x.csv", b"a,b\n1,2\n", "text/csv")})
     assert bad.status_code == 422 and "Missing required columns" in bad.json()["detail"]
     assert client.get("/api/datasets/doesnotexist/summary").status_code == 404
+
+
+def test_ml_forecasting_needs_longer_history(sample_id):
+    r = client.get(f"/api/datasets/{sample_id}/forecast?target=revenue&method=prophet")
+    assert r.status_code == 422 and "at least 36" in r.json()["detail"]
+    c = client.get(f"/api/datasets/{sample_id}/forecast/compare?target=revenue").json()
+    assert set(c["unavailable"]) == {"prophet", "xgboost"} and c["best"] == "seasonal_naive"
+
+
+def test_long_sample_compares_all_methods():
+    pytest.importorskip("prophet")
+    info = client.post("/api/datasets/sample?months=60").json()
+    assert info["rows"] > 6000 and info["date_from"] == "2021-10-01" and "60 months" in info["source"]
+    ds = info["dataset_id"]
+    c = client.get(f"/api/datasets/{ds}/forecast/compare?target=revenue").json()
+    assert set(c["results"]) == {"naive", "seasonal_naive", "moving_average", "prophet", "xgboost"}
+    assert c["best"] == min(c["results"], key=lambda m: c["results"][m]["mae"]) and c["unavailable"] == {}
+    f = client.get(f"/api/datasets/{ds}/forecast?target=revenue&method=best&horizon=3").json()
+    assert f["method"] == c["best"] and len(f["forecast"]) == 3
+    assert f["backtest"]["metrics"]["mae"] == pytest.approx(c["results"][c["best"]]["mae"])
+    x = client.get(f"/api/datasets/{ds}/forecast?target=expenses&method=xgboost").json()
+    assert x["method"] == "xgboost" and len(x["forecast"]) == 6
+    assert client.post("/api/datasets/sample?months=12").status_code == 422
