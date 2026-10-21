@@ -31,8 +31,14 @@ from cfox_engine.holidays import PUBLIC_HOLIDAYS
 
 COMPANY_NAME = "Shree Ganesh Packaging Pvt Ltd"
 OPENING_CASH = 4_500_000  # ₹45,00,000 on 1 Oct 2024
-START = date(2024, 10, 1)
-N_MONTHS = 24  # Oct 2024 .. Sep 2026
+START = date(2024, 10, 1)  # first month of the default (Review 1) dataset
+END_MONTH = date(2026, 9, 1)  # last month of every generated dataset
+N_MONTHS = 24  # default: Oct 2024 .. Sep 2026
+MAX_MONTHS = 120
+# Longer histories (months > 24) extend backwards in time. Before START the business is
+# smaller: revenue and the costs that grow with the business are scaled down by
+# PRE_START_GROWTH per year, i.e. it grew ~8% a year into its Oct 2024 size. Rent stays fixed.
+PRE_START_GROWTH = 0.08
 
 LEDGER_COLUMNS = [
     "transaction_id", "date", "account", "transaction_type", "amount", "vendor",
@@ -159,9 +165,13 @@ EMPLOYEE_PLAN = [  # department, role, count, salary range (current, ₹/month)
 ]
 
 
-def month_starts() -> list[date]:
-    out, y, m = [], START.year, START.month
-    for _ in range(N_MONTHS):
+def month_starts(months: int = N_MONTHS) -> list[date]:
+    """First day of each month in the dataset; the last month is always END_MONTH."""
+    if not 13 <= months <= MAX_MONTHS:
+        raise ValueError(f"months must be between 13 and {MAX_MONTHS}")
+    total = END_MONTH.year * 12 + END_MONTH.month - 1 - (months - 1)
+    out, y, m = [], total // 12, total % 12 + 1
+    for _ in range(months):
         out.append(date(y, m, 1))
         m += 1
         if m == 13:
@@ -247,7 +257,17 @@ def _vendor_payments(rng, ms, vendors, target, n_range=None):
     return rows
 
 
-def generate(seed: int = 42) -> dict:
+def size_factor(ms: date) -> float:
+    """Business size relative to Oct 2024: 1.0 from START on, smaller before (growth phase)."""
+    if ms >= START:
+        return 1.0
+    months_before = (START.year - ms.year) * 12 + START.month - ms.month
+    return (1 + PRE_START_GROWTH) ** (-months_before / 12)
+
+
+def generate(seed: int = 42, months: int = N_MONTHS) -> dict:
+    """Generate the synthetic dataset. months=24 (default) is the Review 1 dataset."""
+    all_months = month_starts(months)
     rng = np.random.default_rng(seed)
     employees = make_employees(rng)
     by_cat: dict[str, list[Vendor]] = {}
@@ -259,11 +279,12 @@ def generate(seed: int = 42) -> dict:
     cust_w = np.array([c[1] for c in CUSTOMERS])
     cust_w = cust_w / cust_w.sum()
 
-    for ms in month_starts():
+    for ms in all_months:
         days = business_days(ms)
         fy27 = ms >= FY27_START
+        g = size_factor(ms)
         # ---- Revenue (credits) ----
-        revenue = BASE_MONTHLY_REVENUE * SEASONALITY[ms.month] * rng.normal(1.0, 0.03)
+        revenue = BASE_MONTHLY_REVENUE * g * SEASONALITY[ms.month] * rng.normal(1.0, 0.03)
         if fy27:
             revenue *= FY27_REVENUE_FACTOR
         if (ms.year, ms.month) == REVENUE_SHOCK_MONTH:
@@ -289,6 +310,7 @@ def generate(seed: int = 42) -> dict:
             total = grp["monthly_salary"].sum()
             if not fy27:
                 total = total / (1 + SALARY_INCREMENT)
+            total *= g
             rows.append(_row(pay_day, "Salaries", "debit", _round_amount(total), 0.0,
                              vendor=f"Payroll - {dept}", department=dept, method="NEFT",
                              description=f"Salaries {ms:%b %Y}, {len(grp)} employees"))
@@ -298,15 +320,15 @@ def generate(seed: int = 42) -> dict:
                          vendor=rent.name, department=rent.department, method="NEFT",
                          description=f"{rent.item} {ms:%b %Y}"))
         for v in by_cat["Utilities"]:
-            amt = v.typical * (1.1 if ms.month in (4, 5) else 1.0) * rng.normal(1, 0.06)
+            amt = v.typical * g * (1.1 if ms.month in (4, 5) else 1.0) * rng.normal(1, 0.06)
             rows.append(_row(next_business_day(ms, int(rng.integers(8, 15))), "Utilities", "debit",
                              _round_amount(amt), v.gst_rate, vendor=v.name, department=v.department,
                              method=str(rng.choice(v.methods)), description=f"{v.item} {ms:%b %Y}"))
         for cat, (target, n_range) in MONTHLY_FIXED.items():
-            rows += _vendor_payments(rng, ms, by_cat[cat], target * rng.normal(1, 0.1), n_range)
+            rows += _vendor_payments(rng, ms, by_cat[cat], target * g * rng.normal(1, 0.1), n_range)
 
     ledger = pd.DataFrame(rows)
-    ledger = _inject_anomalies(ledger, rng)
+    ledger = _inject_anomalies(ledger, rng, all_months)
     ledger = ledger.sort_values(["date", "transaction_type", "vendor", "customer"], kind="stable").reset_index(drop=True)
     ledger.insert(0, "transaction_id", [f"TXN-{i + 1:06d}" for i in range(len(ledger))])
     truth = ledger.loc[ledger["_anomaly"] != "", ["transaction_id", "_anomaly"]].rename(columns={"_anomaly": "anomaly_type"})
@@ -318,16 +340,17 @@ def generate(seed: int = 42) -> dict:
         "industry": "Corrugated packaging manufacturing",
         "currency": "INR",
         "opening_cash_balance": OPENING_CASH,
-        "opening_balance_date": START.isoformat(),
-        "data_through": month_end(month_starts()[-1]).isoformat(),
+        "opening_balance_date": all_months[0].isoformat(),
+        "data_through": month_end(all_months[-1]).isoformat(),
         "seed": seed,
-        "note": "Synthetic data generated for the CFOX Review 1 prototype.",
+        "note": "Synthetic data generated for the CFOX Review 1 prototype." if months == N_MONTHS else
+                f"Synthetic {months}-month history generated for the CFOX forecasting model comparison.",
     }
     return {"ledger": ledger[LEDGER_COLUMNS], "ground_truth": truth.reset_index(drop=True),
             "company": company, "employees": employees}
 
 
-def _inject_anomalies(ledger: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+def _inject_anomalies(ledger: pd.DataFrame, rng: np.random.Generator, all_months: list[date]) -> pd.DataFrame:
     """Inject four anomaly types into ~1.5% of debits. Labels go to column _anomaly."""
     debits = ledger[ledger["transaction_type"] == "debit"]
     n_each = max(2, int(round(len(debits) * 0.015 / 4)))
@@ -362,7 +385,6 @@ def _inject_anomalies(ledger: pd.DataFrame, rng: np.random.Generator) -> pd.Data
         ("Galaxy Office Interiors", "Office supplies", "Admin", "Office furniture advance"),
         ("Horizon Marketing Ventures", "Marketing", "Sales", "Promotion advance"),
     ]
-    all_months = month_starts()
     for k in range(n_each):
         name, cat, dept, desc = one_offs[k % len(one_offs)]
         ms = all_months[int(rng.integers(len(all_months)))]
@@ -389,10 +411,10 @@ def _month_days(ms: date) -> list[date]:
     return [ms + timedelta(days=i) for i in range((month_end(ms) - ms).days + 1)]
 
 
-def write(out_dir: str | Path, seed: int = 42) -> dict:
+def write(out_dir: str | Path, seed: int = 42, months: int = N_MONTHS) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    data = generate(seed)
+    data = generate(seed, months)
     data["ledger"].to_csv(out / "ledger.csv", index=False)
     data["ground_truth"].to_csv(out / "ground_truth_anomalies.csv", index=False)
     data["employees"].to_csv(out / "employees.csv", index=False)
@@ -405,11 +427,13 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = argparse.ArgumentParser(description="Generate synthetic CFOX MSME data.")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--months", type=int, default=N_MONTHS,
+                        help="months of history ending Sep 2026 (default 24 = the Review 1 dataset)")
     parser.add_argument("--out", default="data/")
     args = parser.parse_args(argv)
 
     t0 = time.perf_counter()
-    data = write(args.out, args.seed)
+    data = write(args.out, args.seed, args.months)
     elapsed = time.perf_counter() - t0
     ledger = data["ledger"]
     dates = pd.to_datetime(ledger["date"])
